@@ -105,6 +105,18 @@ helm install provider-percona-postgresql \
   writes are admitted and the `Instance` reports the errors in its `Ready` condition. A
   missing object the `Instance` names, such as its user Secret, is never a reason to reject
   it: `kubectl` prints a warning, and the `Instance` reports it once created.
+- The chart is stamped with the OpenEverest it is built for, and the install fails, before
+  anything is applied, when the OpenEverest in the cluster does not support it; the error
+  names the OpenEverest the chart needs. To install anyway, set
+  `compatibility.acknowledge.coreVersion` to the version the error names. It holds on that
+  release and the later ones that keep its contract, such as its patch releases, and expires
+  with the first OpenEverest release that changes the contract; set ahead of an upgrade, it
+  does nothing until that release is installed.
+- The chart sets no annotation for any tool itself: `openeverest.annotations` adds
+  annotations to the `Provider` and its `BackupClass`. With
+  `argocd.argoproj.io/sync-wave: "-1"`, for example, Argo CD applies them before the provider
+  and the bundled operator, so an OpenEverest that refuses them stops the sync before
+  anything starts.
 
 To install from a checkout instead, `make helm-install` builds the chart dependencies
 and installs it against your current kube context.
@@ -532,7 +544,9 @@ make dev-down
 ```
 
 `make help` lists every target. `make verify` fails when generated files are stale — run
-`make generate` and commit the result.
+`make generate` and commit the result — or when the chart is not stamped with the
+OpenEverest the provider is built against or with its `appVersion`
+(`go tool provider-sdk verify`).
 
 The provider contract (`Validate` / `Sync` / `Status` / `Cleanup`), RBAC markers, watches,
 code generation, and the backup/restore interfaces are documented once for all providers in
@@ -562,6 +576,22 @@ code generation, and the backup/restore interfaces are documented once for all p
 - **CI** — [.github/workflows/ci.yaml](.github/workflows/ci.yaml) runs lint, build, unit
   tests, generated-file verification, Helm lint, integration suites, and the e2e-cluster
   backup datasource suite on every pull request.
+
+### Releasing
+
+The provider release is the chart's `appVersion`, which `make generate` stamps into the
+Provider's `spec.release.version` and into every BackupClass, both the chart's and those
+the binary embeds. It is committed before the tag, not stamped at release time:
+
+1. `make bump VERSION=X.Y.Z` sets `version` and `appVersion` in `Chart.yaml` and runs
+   `make generate`. Add the `X.Y.x` row to the [compatibility table](#compatibility) if
+   it is a new minor series, commit, and merge it through a pull request. A pre-release
+   (`X.Y.Z-rc1`) needs its own bump commit too.
+2. Tag that commit `vX.Y.Z` and push the tag. `build.yaml` first runs
+   `go tool provider-sdk verify --release --version X.Y.Z` and fails, before building any
+   image, unless the commit is stamped with `X.Y.Z` for a released OpenEverest; then it
+   builds the image, and `release.yaml` runs the same check, publishes the chart and
+   creates the GitHub release.
 
 ## Troubleshooting
 
